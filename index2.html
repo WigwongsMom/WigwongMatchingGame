@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>Nickname ↔ Flag Matching (Line + Timer + Leaderboard)</title>
+  <style>
+    :root{
+      --bg:#0b1020; --panel:#0f1630; --card:#121a38; --border:#2a356a;
+      --good:#3fe3a7; --bad:#ff6b6b; --text:#e8ecff; --muted:rgba(232,236,255,.75);
+      --radius:14px;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:var(--bg);color:var(--text)}
+    header{max-width:1100px;margin:0 auto;padding:18px 16px 8px}
+    h1{margin:0 0 8px;font-size:18px}
+    .bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+    .chip{background:var(--card);border:1px solid var(--border);padding:8px 10px;border-radius:10px}
+    button{
+      background:#1c2a5a;color:var(--text);border:1px solid #2b3e86;
+      padding:8px 12px;border-radius:10px;cursor:pointer
+    }
+    button:hover{filter:brightness(1.08)}
+    main{max-width:1100px;margin:0 auto;padding:10px 16px 28px}
+    .layout{display:grid;grid-template-columns: 1fr 1fr 340px; gap:14px; align-items:start}
+    @media (max-width: 980px){ .layout{grid-template-columns:1fr; } }
+    .col{
+      background:var(--panel); border:1px solid var(--border); border-radius:var(--radius);
+      padding:12px; position:relative;
+    }
+    .col h2{margin:0 0 10px;font-size:14px;opacity:.85}
+    .list{display:grid;gap:10px}
+    .item{
+      background:var(--card); border:1px solid var(--border); border-radius:12px;
+      padding:10px 12px; display:flex; align-items:center; justify-content:space-between;
+      cursor:pointer; user-select:none;
+    }
+    .item:hover{filter:brightness(1.07)}
+    .item.selected{outline:2px solid rgba(159,176,255,.75)}
+    .item.matched{border-color:var(--good); box-shadow:0 0 0 2px rgba(63,227,167,.12) inset; cursor:default; opacity:.95}
+    .item.wrong{border-color:var(--bad); box-shadow:0 0 0 2px rgba(255,107,107,.10) inset}
+    .nick{font-weight:800; padding-right:10px; word-break:break-word}
+    .flag{font-size:28px}
+    .hint{margin-top:12px;color:var(--muted);font-size:13px}
+
+    /* Board wrapper for line overlay */
+    .boardWrap{
+      position:relative;
+    }
+    svg#lineLayer{
+      position:absolute; inset:0;
+      pointer-events:none;
+      overflow:visible;
+    }
+    .legend{
+      display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:10px;
+      color:var(--muted); font-size:12px
+    }
+    .dot{width:10px;height:10px;border-radius:999px;display:inline-block}
+    .dot.good{background:var(--good)}
+    .dot.bad{background:var(--bad)}
+    .done{
+      margin-top:12px;padding:12px;border-radius:12px;border:1px solid var(--good);
+      background:rgba(63,227,167,.08);display:none
+    }
+    .done.show{display:block}
+
+    /* Leaderboard */
+    .lbTitle{display:flex; align-items:center; justify-content:space-between; gap:10px}
+    table{width:100%; border-collapse:collapse; margin-top:10px; font-size:13px}
+    th,td{padding:8px 6px; border-bottom:1px solid rgba(42,53,106,.6); text-align:left}
+    th{opacity:.85; font-weight:700}
+    .small{font-size:12px;color:var(--muted)}
+    .rowBtns{display:flex; gap:10px; flex-wrap:wrap; margin-top:10px}
+    .pill{
+      display:inline-flex; align-items:center; gap:8px;
+      padding:6px 10px; border-radius:999px;
+      border:1px solid rgba(42,53,106,.8); background:rgba(18,26,56,.6);
+      color:var(--muted); font-size:12px;
+    }
+  </style>
+</head>
+
+<body>
+<header>
+  <h1>Match gamer nicknames to country flags</h1>
+  <div class="bar">
+    <div class="chip">Matches: <span id="correct">0</span>/<span id="total">0</span></div>
+    <div class="chip">Attempts: <span id="attempts">0</span></div>
+    <div class="chip">Time: <span id="time">00:00.0</span></div>
+    <button id="reset">Reset</button>
+    <button id="shuffle">Shuffle flags</button>
+  </div>
+</header>
+
+<main>
+  <div class="layout">
+
+    <div class="boardWrap">
+      <section class="col" id="namesCol">
+        <h2>Nicknames</h2>
+        <div id="names" class="list"></div>
+      </section>
+    </div>
+
+    <div class="boardWrap" id="flagsWrap">
+      <section class="col" id="flagsCol">
+        <h2>Flags</h2>
+        <div id="flags" class="list"></div>
+      </section>
+
+      <!-- SVG overlay that spans BOTH columns (we will resize/position it over the combined board area) -->
+      <svg id="lineLayer"></svg>
+    </div>
+
+    <section class="col">
+      <div class="lbTitle">
+        <h2 style="margin:0;font-size:14px;opacity:.85">Leaderboard</h2>
+        <span class="small">(this device)</span>
+      </div>
+
+      <div class="pill">🏁 Best time wins • Stored locally</div>
+
+      <table aria-label="Leaderboard table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Name</th>
+            <th>Time</th>
+            <th>Date</th>
+          </tr>
+        </thead>
+        <tbody id="lbBody"></tbody>
+      </table>
+
+      <div class="rowBtns">
+        <button id="clearLb">Clear leaderboard</button>
+      </div>
+
+      <div class="legend">
+        <span class="pill"><span class="dot good"></span> Correct match draws a line</span>
+        <span class="pill"><span class="dot bad"></span> Wrong match flashes red</span>
+      </div>
+
+      <div id="done" class="done">🎉 Finished! Your time is saved to the leaderboard.</div>
+      <div class="hint">Click one nickname, then click the matching flag.</div>
+    </section>
+
+  </div>
+</main>
+
+<script>
+/* ========= DATA (your list) ========= */
+const rawPairs = [
+  ["Viceroy","Hungary"],
+  ["Jockyh","Kuwait"],
+  ["dEV","The Netherlands"],
+  ["wUbYeEz","The Netherlands"],
+  ["Biooo.","Greece"],
+  ["Jeden","UK"],
+  ["Tom","UK"],
+  ["ScaceTheAce","Germany"],
+  ["Mithra","Sweden"],
+  ["Dreamhood","Greece"],
+  ["Red","Algeria"],
+  ["Bald 'n Bold","Cyprus"],
+  ["Shad0wHD","Israel"],
+  ["Vamir","The Netherlands"],
+  ["Vi0l8","UK"],
+  ["jLn","The Netherlands"],
+  ["Lependu","Latvia"],
+  ["Pikachu","Sweden"],
+  ["Motrezba","UK"],
+  ["Moth","UK"],
+  ["Anthony","UK"],
+  ["Zaon","Ireland"],
+  ["Fudge","Sweden"],
+  ["Jaleel","Kuwait"],
+  ["Ayilia","Poland"],
+  ["XKSTR","Belgium"],
+  ["KAON","Kenia"],
+  ["ars0n_fire","UK"],
+  ["Sibberina","Ireland"],
+  ["Leopold","Romania"],
+  ["SP","Spain"],
+  ["King Carlito","Georgia"],
+  ["Kyga","Sweden"],
+  ["Fady","Egypt"],
+  ["ihwa","Poland"],
+  ["YoloNopeSorry","Serbia"]
+];
+
+// Country name → ISO 3166-1 alpha-2 code
+const countryToISO = {
+  "hungary":"HU",
+  "kuwait":"KW",
+  "the netherlands":"NL",
+  "netherlands":"NL",
+  "greece":"GR",
+  "uk":"GB",
+  "united kingdom":"GB",
+  "germany":"DE",
+  "sweden":"SE",
+  "algeria":"DZ",
+  "cyprus":"CY",
+  "israel":"IL",
+  "latvia":"LV",
+  "ireland":"IE",
+  "poland":"PL",
+  "belgium":"BE",
+  "kenia":"KE",
+  "kenya":"KE",
+  "romania":"RO",
+  "spain":"ES",
+  "georgia":"GE",
+  "egypt":"EG",
+  "serbia":"RS",
+};
+
+// ISO → flag emoji
+function isoToFlagEmoji(iso){
+  if(!iso || iso.length !== 2) return "🏳️";
+  const codePoints = [...iso.toUpperCase()].map(c => 127397 + c.charCodeAt(0));
+  return String.fromCodePoint(...codePoints);
+}
+
+const pairs = rawPairs.map(([nickname, country]) => {
+  const iso = countryToISO[country.trim().toLowerCase()] || "";
+  return { nickname, country, iso, flag: isoToFlagEmoji(iso) };
+});
+
+/* ========= UI refs ========= */
+const namesEl = document.getElementById("names");
+const flagsEl = document.getElementById("flags");
+const correctEl = document.getElementById("correct");
+const totalEl = document.getElementById("total");
+const attemptsEl = document.getElementById("attempts");
+const timeEl = document.getElementById("time");
+const doneEl = document.getElementById("done");
+const resetBtn = document.getElementById("reset");
+const shuffleBtn = document.getElementById("shuffle");
+
+const namesCol = document.getElementById("namesCol");
+const flagsCol = document.getElementById("flagsCol");
+const lineLayer = document.getElementById("lineLayer");
+const flagsWrap = document.getElementById("flagsWrap");
+
+const lbBody = document.getElementById("lbBody");
+const clearLbBtn = document.getElementById("clearLb");
+
+/* ========= helpers ========= */
+function shuffle(arr){
+  const a = arr.slice();
+  for(let i=a.length-1;i>0;i--){
+    const j = Math.floor(Math.random()*(i+1));
+    [a[i],a[j]] = [a[j],a[i]];
+  }
+  return a;
+}
+function pad2(n){ return String(n).padStart(2,"0"); }
+function formatTime(ms){
+  const totalSec = ms / 1000;
+  const m = Math.floor(totalSec / 60);
+  const s = Math.floor(totalSec % 60);
+  const tenths = Math.floor((ms % 1000) / 100);
+  return `${pad2(m)}:${pad2(s)}.${tenths}`;
+}
+
+/* ========= game state ========= */
+let selectedNameId = null;
+let selectedFlagId = null;
+let attempts = 0;
+let correct = 0;
+let matched = new Set();       // ids matched
+let renderFlagsOrder = shuffle(pairs.map((_, i) => i));
+let matchLines = [];           // {id, x1,y1,x2,y2}
+
+let timerRunning = false;
+let startTs = 0;
+let timerRAF = null;
+let finalTimeMs = 0;
+
+function startTimerIfNeeded(){
+  if(timerRunning) return;
+  timerRunning = true;
+  startTs = performance.now();
+  tick();
+}
+function tick(){
+  if(!timerRunning) return;
+  const now = performance.now();
+  timeEl.textContent = formatTime(now - startTs);
+  timerRAF = requestAnimationFrame(tick);
+}
+function stopTimer(){
+  if(!timerRunning) return;
+  timerRunning = false;
+  if(timerRAF) cancelAnimationFrame(timerRAF);
+  const now = performance.now();
+  finalTimeMs = now - startTs;
+  timeEl.textContent = formatTime(finalTimeMs);
+}
+
+/* ========= SVG overlay sizing & line drawing ========= */
+function boardRect(){
+  // We want lines across both columns. We'll overlay SVG over the combined area of namesCol + flagsCol.
+  const r1 = namesCol.getBoundingClientRect();
+  const r2 = flagsCol.getBoundingClientRect();
+  const left = Math.min(r1.left, r2.left);
+  const top = Math.min(r1.top, r2.top);
+  const right = Math.max(r1.right, r2.right);
+  const bottom = Math.max(r1.bottom, r2.bottom);
+  return { left, top, width: right-left, height: bottom-top };
+}
+
+function resizeSvg(){
+  const r = boardRect();
+  // Position the SVG absolutely in the page coordinate system by using fixed positioning.
+  // We'll set it to fixed and match viewport coords.
+  lineLayer.style.position = "fixed";
+  lineLayer.style.left = r.left + "px";
+  lineLayer.style.top = r.top + "px";
+  lineLayer.setAttribute("width", r.width);
+  lineLayer.setAttribute("height", r.height);
+  lineLayer.setAttribute("viewBox", `0 0 ${r.width} ${r.height}`);
+  redrawLines();
+}
+
+function centerOfElement(el){
+  const br = boardRect();
+  const r = el.getBoundingClientRect();
+  const x = (r.left + r.right)/2 - br.left;
+  const y = (r.top + r.bottom)/2 - br.top;
+  return {x, y};
+}
+
+function redrawLines(){
+  // Clear
+  while(lineLayer.firstChild) lineLayer.removeChild(lineLayer.firstChild);
+
+  // Draw each stored line
+  matchLines.forEach(L => {
+    const line = document.createElementNS("http://www.w3.org/2000/svg","line");
+    line.setAttribute("x1", L.x1); line.setAttribute("y1", L.y1);
+    line.setAttribute("x2", L.x2); line.setAttribute("y2", L.y2);
+    line.setAttribute("stroke", "rgba(63,227,167,.95)");
+    line.setAttribute("stroke-width", "4");
+    line.setAttribute("stroke-linecap", "round");
+    lineLayer.appendChild(line);
+
+    // small end caps
+    const c1 = document.createElementNS("http://www.w3.org/2000/svg","circle");
+    c1.setAttribute("cx", L.x1); c1.setAttribute("cy", L.y1);
+    c1.setAttribute("r", "5");
+    c1.setAttribute("fill", "rgba(63,227,167,.95)");
+    lineLayer.appendChild(c1);
+
+    const c2 = document.createElementNS("http://www.w3.org/2000/svg","circle");
+    c2.setAttribute("cx", L.x2); c2.setAttribute("cy", L.y2);
+    c2.setAttribute("r", "5");
+    c2.setAttribute("fill", "rgba(63,227,167,.95)");
+    lineLayer.appendChild(c2);
+  });
+}
+
+/* ========= Leaderboard ========= */
+const LB_KEY = "nickname_flag_leaderboard_v1";
+
+function loadLB(){
+  try{
+    const raw = localStorage.getItem(LB_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch { return []; }
+}
+
+function saveLB(entries){
+  localStorage.setItem(LB_KEY, JSON.stringify(entries));
+}
+
+function renderLB(){
+  const lb = loadLB()
+    .sort((a,b) => a.timeMs - b.timeMs)
+    .slice(0, 15);
+
+  lbBody.innerHTML = "";
+  lb.forEach((e, i) => {
+    const tr = document.createElement("tr");
+    const date = new Date(e.ts);
+    const d = date.toISOString().slice(0,10);
+    tr.innerHTML = `
+      <td>${i+1}</td>
+      <td>${escapeHtml(e.name)}</td>
+      <td>${formatTime(e.timeMs)}</td>
+      <td>${d}</td>
+    `;
+    lbBody.appendChild(tr);
+  });
+
+  if(lb.length === 0){
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td colspan="4" class="small">No scores yet — finish a run to add one.</td>`;
+    lbBody.appendChild(tr);
+  }
+}
+
+function addScore(timeMs){
+  let name = prompt("Leaderboard name?", "Player");
+  if(name === null) name = "Player";
+  name = (name || "Player").trim().slice(0, 24);
+
+  const entry = { name, timeMs, ts: Date.now() };
+  const lb = loadLB();
+  lb.push(entry);
+  saveLB(lb);
+  renderLB();
+}
+
+function escapeHtml(s){
+  return String(s)
+    .replaceAll("&","&amp;")
+    .replaceAll("<","&lt;")
+    .replaceAll(">","&gt;")
+    .replaceAll('"',"&quot;")
+    .replaceAll("'","&#039;");
+}
+
+/* ========= Render / gameplay ========= */
+function render(){
+  namesEl.innerHTML = "";
+  flagsEl.innerHTML = "";
+  totalEl.textContent = String(pairs.length);
+  correctEl.textContent = String(correct);
+  attemptsEl.textContent = String(attempts);
+  doneEl.classList.toggle("show", correct === pairs.length);
+
+  // Names fixed order
+  pairs.forEach((p, id) => {
+    const el = document.createElement("div");
+    el.className = "item";
+    el.dataset.id = id;
+
+    if(matched.has(id)) el.classList.add("matched");
+    if(selectedNameId === id) el.classList.add("selected");
+
+    el.innerHTML = `<div class="nick">${escapeHtml(p.nickname)}</div><div style="opacity:.6">→</div>`;
+    el.addEventListener("click", () => onPickName(id, el));
+    namesEl.appendChild(el);
+  });
+
+  // Flags shuffled
+  renderFlagsOrder.forEach(id => {
+    const p = pairs[id];
+    const el = document.createElement("div");
+    el.className = "item";
+    el.dataset.id = id;
+
+    if(matched.has(id)) el.classList.add("matched");
+    if(selectedFlagId === id) el.classList.add("selected");
+
+    // show flag + country (helps players)
+    el.innerHTML = `
+      <div class="flag" title="${escapeHtml(p.country)}">${p.flag}</div>
+      <div style="opacity:.6; font-size:12px">${escapeHtml(p.country)}</div>
+    `;
+    el.addEventListener("click", () => onPickFlag(id, el));
+    flagsEl.appendChild(el);
+  });
+
+  // after DOM exists, resize SVG to match board and redraw lines
+  requestAnimationFrame(resizeSvg);
+}
+
+function clearSelections(){
+  selectedNameId = null;
+  selectedFlagId = null;
+  render();
+}
+
+function flashWrong(nameId, flagId){
+  const nameNode = [...namesEl.children].find(n => Number(n.dataset.id) === nameId);
+  const flagNode = [...flagsEl.children].find(n => Number(n.dataset.id) === flagId);
+  if(nameNode) nameNode.classList.add("wrong");
+  if(flagNode) flagNode.classList.add("wrong");
+  setTimeout(() => clearSelections(), 450);
+}
+
+function storeMatchLine(id){
+  // Find the matched DOM elements and record their centers
+  const nameNode = [...namesEl.children].find(n => Number(n.dataset.id) === id);
+  const flagNode = [...flagsEl.children].find(n => Number(n.dataset.id) === id);
+  if(!nameNode || !flagNode) return;
+
+  const a = centerOfElement(nameNode);
+  const b = centerOfElement(flagNode);
+
+  matchLines.push({ id, x1:a.x, y1:a.y, x2:b.x, y2:b.y });
+  redrawLines();
+}
+
+function tryMatch(){
+  if(selectedNameId === null || selectedFlagId === null) return;
+  if(matched.has(selectedNameId) || matched.has(selectedFlagId)) { clearSelections(); return; }
+
+  attempts++;
+  attemptsEl.textContent = String(attempts);
+
+  const isMatch = selectedNameId === selectedFlagId;
+  if(isMatch){
+    matched.add(selectedNameId);
+    correct++;
+    correctEl.textContent = String(correct);
+
+    // Lock in the line for this match
+    clearSelections(); // render first so nodes get "matched" style
+    requestAnimationFrame(() => {
+      resizeSvg();
+      storeMatchLine(isMatch ? selectedNameId : null);
+    });
+
+    if(correct === pairs.length){
+      stopTimer();
+      doneEl.classList.add("show");
+      addScore(finalTimeMs);
+    }
+    return;
+  }
+
+  flashWrong(selectedNameId, selectedFlagId);
+}
+
+function onPickName(id){
+  if(matched.has(id)) return;
+  startTimerIfNeeded();
+  selectedNameId = (selectedNameId === id) ? null : id;
+  render();
+  tryMatch();
+}
+
+function onPickFlag(id){
+  if(matched.has(id)) return;
+  startTimerIfNeeded();
+  selectedFlagId = (selectedFlagId === id) ? null : id;
+  render();
+  tryMatch();
+}
+
+/* ========= Controls ========= */
+function resetAll(){
+  matched = new Set();
+  matchLines = [];
+  redrawLines();
+
+  attempts = 0; correct = 0;
+  selectedNameId = null; selectedFlagId = null;
+
+  renderFlagsOrder = shuffle(pairs.map((_, i) => i));
+
+  stopTimer();
+  timerRunning = false;
+  timeEl.textContent = "00:00.0";
+  finalTimeMs = 0;
+
+  doneEl.classList.remove("show");
+  render();
+}
+
+resetBtn.addEventListener("click", resetAll);
+shuffleBtn.addEventListener("click", () => { renderFlagsOrder = shuffle(renderFlagsOrder); render(); });
+
+clearLbBtn.addEventListener("click", () => {
+  if(confirm("Clear leaderboard on this device?")){
+    localStorage.removeItem(LB_KEY);
+    renderLB();
+  }
+});
+
+window.addEventListener("resize", () => resizeSvg());
+window.addEventListener("scroll", () => resizeSvg(), { passive:true });
+
+/* ========= init ========= */
+renderLB();
+resetAll();
+</script>
+</body>
+</html>
